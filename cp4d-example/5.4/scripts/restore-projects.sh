@@ -145,15 +145,20 @@ spec:
   #   - The export pod writes the bundle as root. The file can be readable by root
   #     only (seen: a root pod could open it, the restore pod could not). A non-root
   #     reader can then open it only if the kubelet applies fsGroup to the volume, which
-  #     depends on the CSI driver (fsGroupPolicy). Without it: "open /backup/current/export.zip: permission denied".
+  #     depends on the CSI driver (fsGroupPolicy). Without it: "open
+  #     /backup/current/export.zip: permission denied".
+  #     Do not set readOnly on the persistentVolumeClaim source: on OpenShift the volume is then
+  #     not relabelled for SELinux, and the files written in the backup namespace stay
+  #     unreadable in the restore namespace, even for root.
   #   - copy-bundle (root) copies the bundle from the PVC into an emptyDir and makes it
   #     readable. It runs no other command and has no credential.
   #   - restore (uid 1000, no capability) holds the CP4D API key and does the import. It
   #     reads the copy at the same path, /backup/current, so restore-project.sh is unchanged.
-  # Because of the root init container, OpenShift admits the pod with anyuid, not
-  # restricted-v2 (Kasten's ServiceAccount, which creates the pod, can use any SCC). anyuid
-  # assigns no uid and the image has no USER, so the restore container sets one: without
-  # it, runAsNonRoot refuses to start the container.
+  # Because of the root init container, OpenShift does not admit the pod with restricted-v2
+  # but with an SCC that allows root and that Kasten's ServiceAccount, which creates the pod,
+  # may use (seen on Kasten 9.0.11 installed with Helm: k10-scc). Such an SCC assigns no uid,
+  # and the image has no USER, so the restore container sets one: without it, runAsNonRoot
+  # refuses to start the container ("container has runAsNonRoot and image will run as root").
   # A namespace labelled pod-security.kubernetes.io/enforce=restricted (or baseline)
   # rejects this pod because of the root init container.
   securityContext:

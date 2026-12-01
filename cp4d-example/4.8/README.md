@@ -622,8 +622,8 @@ EOF
 ```
 
 `onSuccess` runs only when the volume restore succeeded. `{{ .Namespace.Name }}` in the hook is the
-restore's **target** namespace (checked in the Kasten source: `restoreHookNamespace` returns
-`TargetNamespace`).
+restore's **target** namespace (observed on Kasten 9.0.11: with `targetNamespace:
+cp4d-projects-restore`, the hook found and imported the PVCs restored there).
 
 ### Guard: the backup namespace
 
@@ -680,9 +680,10 @@ Kasten can run the hook again after a transient error. A second run skips every 
 has this annotation, and reuses a restore pod of the previous run that is still running, so a
 project is never imported twice.
 
-**`open /backup/current/export.zip: permission denied`.** Seen with versions of `restore-projects.sh` from before 2026-11-30, whose restore pod read the PVC directly as a non-root user. The export pod writes the bundle as root, and the file can be readable by root only (a root pod opened it, the restore user could not). A non-root reader can then open it only if the kubelet applies the pod `fsGroup` to the volume, which depends on the CSI driver (`fsGroupPolicy` of the `CSIDriver` object). This is the most likely reason why it worked on Azure Disk (`managed-csi`) and failed on another storage; the file mode and the driver were not checked. The current script copies the bundle as root into an `emptyDir` first, so the storage no longer matters. Update the ConfigMap ([1b](#1b-load-the-scripts-configmap)), delete the `restore-*` pods left in the restore namespace, and restore again. The failed run deleted the project it had created and did not annotate the PVC, so nothing else needs cleaning.
+**`open /backup/current/export.zip: permission denied`.** Seen with versions of `restore-projects.sh` from before 2026-12-01, whose restore pod read the PVC directly as a non-root user. `cpdctl` writes the bundle with mode `0600`, and the export pod runs as root, so `export.zip` is `-rw------- root root`. A non-root reader can open it only if the kubelet applies the pod `fsGroup` to the volume: it then changes the group of every file and adds group read. Whether it does depends on the CSI driver (`spec.fsGroupPolicy` of its `CSIDriver` object: `File` always, `ReadWriteOnceWithFSType` only for an RWO volume whose PV has an `fsType`, `None` never; see the [CSI documentation](https://kubernetes-csi.github.io/docs/support-fsgroup.html)). Azure Disk (`disk.csi.azure.com`) has `File`, so the old script worked there. Check your driver with `kubectl get csidriver -o custom-columns=NAME:.metadata.name,FSGROUP:.spec.fsGroupPolicy`. The current script copies the bundle as root into an `emptyDir` first, so the storage no longer matters. Update the ConfigMap ([1b](#1b-load-the-scripts-configmap)), delete the `restore-*` pods left in the restore namespace, and restore again. The failed run deleted the project it had created and did not annotate the PVC, so nothing else needs cleaning.
 
-The restore pod has a root init container, so OpenShift admits it with the `anyuid` SCC; no SCC needs to be created. A restore namespace labelled `pod-security.kubernetes.io/enforce=restricted` (or `baseline`) rejects the pod: remove the label, or set it to `privileged`, on that namespace.
+
+The restore pod has a root init container, so OpenShift admits it with an SCC that allows root and that Kasten's ServiceAccount may use (on Kasten 9.0.11 installed with Helm: `k10-scc`); no SCC needs to be created. The hook log then shows `Warning: would violate PodSecurity "restricted:latest"`: OpenShift labels the namespace `warn=restricted`, and this is a warning only. A restore namespace labelled `pod-security.kubernetes.io/enforce=restricted` (or `baseline`) rejects the pod: remove the label, or set it to `privileged`, on that namespace.
 
 ---
 
