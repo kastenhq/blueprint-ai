@@ -138,6 +138,15 @@ d.table_slide(
           "The scripts reach the hook pod through a ConfigMap, so the backup and the "
           "manual restore can never run different code."))
 
+d.hero(
+    "STARTER: FIX THE", "LDAP IDS FIRST",
+    body="FileNet names users in its permissions by their LDAP entryUUID. The Starter "
+         "OpenLDAP gives new IDs at every restart,\nand every backup restarts it: cp4admin "
+         "can still log in, but can no longer change anything. Run pin-ldap-uuids.sh once, "
+         "before the first backup.",
+    pills=["Permissions by entryUUID", "New IDs at each restart", "Fix them in the Secret"],
+    icon='lock_security', polarity='neg')
+
 d.steps_dark(
     "Restore — by hand, into a running CP4BA",
     "Only the PVCs come back, from the exported restore point",

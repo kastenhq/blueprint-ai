@@ -378,6 +378,7 @@ In the object store database, documents are expected in the `docversion` table a
 | Other CPE / Navigator PVCs, and whether each is needed for restore | IBM's 26.0.0 PVC list requires `cpe-filestore` and `icn-cfgstore` only. Measured content: `cpe-fnlogstore` 172 MB (logs and the `INSO` conversion libraries), `cpe-cfgstore` 12 MB (operator-generated Liberty configuration); `cpe-textextstore`, `cpe-icmrulesstore`, `cpe-logstore`, `cpe-bootstrapstore` empty |
 | Delay before a deleted document's content disappears | *(to be measured in §4.5)* |
 | Does §4.6 produce the expected broken document? | Not applicable on the Starter layout: rows and content are in one database on one PVC (see §4.6) |
+| How the permissions name users and groups | By their LDAP `entryUUID`, in `content.securitydesc`, not by name. The Starter OpenLDAP gives new IDs at every restart unless they are fixed in its LDIF Secret: see [README.md §6.4](README.md#64-starter-only-fix-the-ldap-user-ids-once) |
 
 **Consequence for the backup.** On Starter, all of FileNet's state is on **one PVC**,
 `postgres-cp4ba-1`, plus `icn-cfgstore` and the Secrets. The consistency problem of §2.3 does not
