@@ -1,0 +1,75 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: redis-backup-store
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: minio
+  namespace: redis-backup-store
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: csi-hostpath-sc
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minio
+  namespace: redis-backup-store
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: minio}
+  template:
+    metadata:
+      labels: {app: minio}
+    spec:
+      containers:
+        - name: minio
+          image: pgsty/silo:RELEASE.2026-11-12T00-00-00Z
+          args: [server, /data]
+          envFrom:
+            - secretRef: {name: minio-auth}
+          ports:
+            - containerPort: 9000
+          readinessProbe:
+            httpGet: {path: /minio/health/ready, port: 9000}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: minio}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  namespace: redis-backup-store
+spec:
+  selector: {app: minio}
+  ports:
+    - {port: 9000, targetPort: 9000}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: create-bucket
+  namespace: redis-backup-store
+spec:
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: mc
+          image: pgsty/mc:RELEASE.2026-11-12T00-00-00Z
+          envFrom:
+            - secretRef: {name: minio-auth}
+          command: [sh, -ec]
+          args:
+            - |
+              mc alias set test http://minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"
+              mc mb --ignore-existing test/redis-blueprint
