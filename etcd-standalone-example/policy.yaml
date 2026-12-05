@@ -1,0 +1,40 @@
+apiVersion: config.kio.kasten.io/v1alpha1
+kind: Policy
+metadata:
+  name: etcd-standalone-backup
+  namespace: kasten-io
+spec:
+  comment: "Standalone etcd backup: snapshot on the late-captured staging PVC, not the live data PVC"
+  frequency: "@onDemand"
+  actions:
+    - action: backup
+      backupParameters:
+        profile:
+          # Must be a Location profile (not an Infra profile) so lateCapture artifacts
+          # pass from backupPrehook to restorePosthook.
+          name: etcd-test-s3
+          namespace: kasten-io
+        filters:
+          # Exclude the live etcd data PVC so Kasten only snapshots the consistent
+          # staging PVC. Restrict to persistentvolumeclaims so the StatefulSet itself
+          # is not excluded.
+          excludeResources:
+            - resource: persistentvolumeclaims
+              matchLabels:
+                app: etcd
+    # Local snapshots are deleted with the namespace. Export so the backup survives
+    # namespace or cluster loss.
+    - action: export
+      exportParameters:
+        frequency: "@onDemand"
+        profile:
+          name: etcd-test-s3
+          namespace: kasten-io
+        exportData:
+          enabled: true
+  selector:
+    matchExpressions:
+      - key: k10.kasten.io/appNamespace
+        operator: In
+        values:
+          - etcd-test

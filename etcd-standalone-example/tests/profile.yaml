@@ -1,0 +1,21 @@
+apiVersion: config.kio.kasten.io/v1alpha1
+kind: Profile
+metadata:
+  name: etcd-test-s3
+  namespace: kasten-io
+spec:
+  type: Location
+  locationSpec:
+    credential:
+      secretType: AwsAccessKey
+      secret:
+        apiVersion: v1
+        kind: Secret
+        name: etcd-s3
+        namespace: kasten-io
+    type: ObjectStore
+    objectStore:
+      objectStoreType: S3
+      name: etcd-blueprint
+      region: us-east-1
+      endpoint: http://minio.etcd-backup-store.svc.cluster.local:9000
