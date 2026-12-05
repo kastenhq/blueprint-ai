@@ -1,0 +1,26 @@
+apiVersion: config.kio.kasten.io/v1alpha1
+kind: Policy
+metadata:
+  name: redis-backup
+  namespace: kasten-io
+spec:
+  frequency: '@onDemand'
+  actions:
+    - action: backup
+      backupParameters:
+        profile:
+          name: redis-test-s3
+          namespace: kasten-io
+    - action: export
+      exportParameters:
+        frequency: '@onDemand'
+        profile:
+          name: redis-test-s3
+          namespace: kasten-io
+        exportData:
+          enabled: true
+  selector:
+    matchExpressions:
+      - key: k10.kasten.io/appNamespace
+        operator: In
+        values: [redis-test]
