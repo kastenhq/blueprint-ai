@@ -1,0 +1,198 @@
+# Standalone etcd backup on a staging PVC, captured by Kasten late capture.
+#
+# Requires Kasten 9.0.11 or later (9.0.10+ for restorePrehook). On Kasten before 9.0.11,
+# the backup succeeds and holds no snapshot because lateCapture is ignored.
+apiVersion: cr.kanister.io/v1alpha1
+kind: Blueprint
+metadata:
+  name: etcd-standalone-blueprint
+  namespace: kasten-io
+actions:
+  backupPrehook:
+    outputArtifacts:
+      # The lateCapture prefix makes Kasten add this PVC to the restore point, although
+      # discovery ran before the PVC existed.
+      lateCapture:
+        keyValue:
+          apiVersion: "{{ .Phases.createStagingPVC.Output.apiVersion }}"
+          group: "{{ .Phases.createStagingPVC.Output.group }}"
+          resource: "{{ .Phases.createStagingPVC.Output.resource }}"
+          name: "{{ .Phases.createStagingPVC.Output.name }}"
+          namespace: "{{ .Phases.createStagingPVC.Output.namespace }}"
+    phases:
+      # Deterministic name: backupPosthook and restorePosthook delete it by name, and a
+      # leftover from a crashed backup fails the next backup instead of going unnoticed.
+      - func: KubeOps
+        name: createStagingPVC
+        args:
+          operation: create
+          namespace: "{{ .StatefulSet.Namespace }}"
+          spec: |-
+            apiVersion: v1
+            kind: PersistentVolumeClaim
+            metadata:
+              name: "{{ .StatefulSet.Name }}-dump"
+              namespace: "{{ .StatefulSet.Namespace }}"
+              labels:
+                blueprint-ai/staging-pvc: "true"
+            spec:
+              accessModes: ["ReadWriteOnce"]
+              # Cluster-specific: replace with a CSI storage class that supports snapshots.
+              storageClassName: csi-hostpath-sc
+              resources:
+                requests:
+                  storage: 1Gi
+
+      # Save an online point-in-time snapshot via etcdctl and verify it with etcdutl.
+      # Side effect: with WaitForFirstConsumer, this mount also binds the staging PVC.
+      - func: PrepareData
+        name: snapshotEtcd
+        args:
+          namespace: "{{ .StatefulSet.Namespace }}"
+          image: docker.io/bitnamilegacy/etcd:3.5.18-debian-12-r1
+          volumes:
+            "{{ .Phases.createStagingPVC.Output.name }}": /backup
+          failOnError: true
+          podOverride:
+            securityContext:
+              runAsUser: 1001
+              runAsGroup: 1001
+              fsGroup: 1001
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              rm -f /backup/etcd-snapshot.db /backup/etcd-snapshot.db.tmp
+              etcdctl --endpoints="http://{{ .StatefulSet.Name }}:2379" snapshot save /backup/etcd-snapshot.db.tmp
+              etcdutl snapshot status /backup/etcd-snapshot.db.tmp --write-out=table
+              mv /backup/etcd-snapshot.db.tmp /backup/etcd-snapshot.db
+              # Kasten snapshots the block device: flush the page cache or the snapshot can
+              # hold a 0-byte file.
+              sync
+              ls -lh /backup/etcd-snapshot.db
+              test -s /backup/etcd-snapshot.db
+
+  backupPosthook:
+    phases:
+      # Kasten has already snapshotted the staging PVC. It must be gone (or terminating)
+      # when this action ends, or Kasten fails the backup.
+      - func: KubeOps
+        name: deleteStagingPVC
+        args:
+          operation: delete
+          objectReference:
+            apiVersion: v1
+            group: ""
+            resource: persistentvolumeclaims
+            name: "{{ .StatefulSet.Name }}-dump"
+            namespace: "{{ .StatefulSet.Namespace }}"
+
+  restorePrehook:
+    phases:
+      # On an in-place restore (Kasten 9.0.10+), stop etcd before Kasten replaces resources
+      # so clients do not write to the outgoing cluster during restore.
+      - func: ScaleWorkload
+        name: stopEtcdBeforeRestore
+        args:
+          namespace: "{{ .StatefulSet.Namespace }}"
+          name: "{{ .StatefulSet.Name }}"
+          kind: StatefulSet
+          replicas: 0
+
+  restorePosthook:
+    inputArtifactNames:
+      - lateCapture
+    phases:
+      # Wait until the etcd data PVC exists and is Bound (important on WaitForFirstConsumer
+      # storage classes after a namespace loss).
+      - func: WaitV2
+        name: waitForDataPVC
+        args:
+          timeout: 300s
+          conditions:
+            anyOf:
+              - condition: '{{ if eq .status.phase "Bound" }}true{{ else }}false{{ end }}'
+                objectReference:
+                  apiVersion: v1
+                  group: ""
+                  resource: persistentvolumeclaims
+                  name: "data-{{ .StatefulSet.Name }}-0"
+                  namespace: "{{ .StatefulSet.Namespace }}"
+
+      # Kasten restores the StatefulSet spec with replicas: 1; scale back to 0 so
+      # data-<sts>-0 is unmounted before etcdutl snapshot restore writes to it.
+      - func: ScaleWorkload
+        name: scaleDownEtcd
+        args:
+          namespace: "{{ .StatefulSet.Namespace }}"
+          name: "{{ .StatefulSet.Name }}"
+          kind: StatefulSet
+          replicas: 0
+
+      - func: PrepareData
+        name: restoreEtcdSnapshot
+        args:
+          namespace: "{{ .StatefulSet.Namespace }}"
+          image: docker.io/bitnamilegacy/etcd:3.5.18-debian-12-r1
+          volumes:
+            "{{ .ArtifactsIn.lateCapture.KeyValue.name }}": /backup
+            "data-{{ .StatefulSet.Name }}-0": /var/lib/etcd
+          failOnError: true
+          podOverride:
+            securityContext:
+              runAsUser: 1001
+              runAsGroup: 1001
+              fsGroup: 1001
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              STS="{{ .StatefulSet.Name }}"
+              NS="{{ .StatefulSet.Namespace }}"
+              PEER_URL="http://${STS}-0.${STS}-headless.${NS}.svc.cluster.local:2380"
+              etcdutl snapshot status /backup/etcd-snapshot.db --write-out=table
+              rm -rf /var/lib/etcd/data
+              etcdutl snapshot restore /backup/etcd-snapshot.db \
+                --data-dir /var/lib/etcd/data \
+                --name "${STS}-0" \
+                --initial-cluster "${STS}-0=${PEER_URL}" \
+                --initial-cluster-token "etcd-standalone" \
+                --initial-advertise-peer-urls "${PEER_URL}"
+              sync
+              ls -la /var/lib/etcd/data
+
+      # The restored staging PVC must not survive: the next backup would fail on it.
+      - func: KubeOps
+        name: deleteRestoredPVC
+        args:
+          operation: delete
+          objectReference:
+            apiVersion: v1
+            group: ""
+            resource: persistentvolumeclaims
+            name: "{{ .ArtifactsIn.lateCapture.KeyValue.name }}"
+            namespace: "{{ .StatefulSet.Namespace }}"
+
+      - func: ScaleWorkload
+        name: scaleUpEtcd
+        args:
+          namespace: "{{ .StatefulSet.Namespace }}"
+          name: "{{ .StatefulSet.Name }}"
+          kind: StatefulSet
+          replicas: 1
+
+      - func: KubeExec
+        name: verifyEtcd
+        args:
+          namespace: "{{ .StatefulSet.Namespace }}"
+          pod: "{{ .StatefulSet.Name }}-0"
+          container: etcd
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              etcdctl endpoint health
+              etcdctl endpoint status --write-out=table
