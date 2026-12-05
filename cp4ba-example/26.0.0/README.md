@@ -45,6 +45,7 @@
 | [scripts/scale-down.sh](scripts/scale-down.sh) | Takes the namespace offline. Used by the blueprint **and** by hand before a restore |
 | [scripts/scale-up.sh](scripts/scale-up.sh) | Brings the namespace back online. Used by the blueprint **and** by hand after a restore |
 | [scripts/dr-restore.sh](scripts/dr-restore.sh) | Disaster recovery of a deleted namespace from the exported restore point ([§9](#9-disaster-recovery)). Run by hand only |
+| [scripts/pin-ldap-uuids.sh](scripts/pin-ldap-uuids.sh) | Starter only: fixes the IDs of the LDAP users, so that FileNet still recognises them after a restart ([§6.4](#64-starter-only-fix-the-ldap-user-ids-once)). Run by hand, once, before the first backup |
 | [install-cp4ba.md](install-cp4ba.md) | How CP4BA is installed on the test cluster (Starter, Decisions + Content) |
 | [mini-tutorial-filenet.md](mini-tutorial-filenet.md) | FileNet crash course, test dataset, and restore check |
 | [mini-tutorial-odm.md](mini-tutorial-odm.md) | ODM crash course, test dataset, and restore check |
@@ -250,11 +251,16 @@ was already suspended, stays as it was.
   `kubectl` + `jq`, [Dockerfile](../../images/kasten-tools/Dockerfile)). Its tag must match your
   Kasten version.
 - The CP4BA namespace holds **one** CP4BA deployment and nothing else (§4.3).
+- **Starter only:** the LDAP user IDs are fixed in the LDIF Secret (§6.4). Without this, the
+  first backup removes every FileNet permission of `cp4admin` and of the other users.
 
 ### 6.2 Install
 
 ```bash
 cd cp4ba-example/26.0.0
+
+# 0. Starter only, once: fix the LDAP user IDs (§6.4).
+./scripts/pin-ldap-uuids.sh cp4ba-starter
 
 # 1. The scripts, as a ConfigMap the hook pod mounts. Run this again after any change to them.
 kubectl create configmap cp4ba-offline-scripts -n kasten-io \
@@ -293,6 +299,69 @@ kubectl patch policy cp4ba-starter-backup -n kasten-io --type=json -p '[{"op":"a
 | `backupPrehook` | `preHook` | Runs `scale-down.sh`: CP4BA offline, no pod references a PVC (§5.1) |
 | `backupPosthook` | `onSuccess` | Runs `scale-up.sh`: CP4BA online again (§5.2) |
 | `backupPosthookOnFailure` | `onFailure` | Runs `scale-up.sh`. Safe at any point, even after a half-finished `scale-down.sh`, because it starts only what was recorded |
+
+### 6.4 Starter only: fix the LDAP user IDs once
+
+**The problem.** The Starter deployment comes with its own OpenLDAP
+(`icp4adeploy-openldap-deploy`), which keeps its database in an `emptyDir`. At every start it
+loads the users and groups again from the Secret `icp4adeploy-openldap-customldif`, and gives each
+entry a **new** `entryUUID`. FileNet names users and groups in its permissions by this
+`entryUUID`, not by their name. `scale-down.sh` and `scale-up.sh` restart OpenLDAP at every
+backup and every restore. After the restart, `cp4admin` can still log in and browse, but
+FileNet does not recognise it as the user its permissions were given to, and refuses any change:
+
+```
+FNRAC1004E The 'kasten4' object was not created.
+The requester has insufficient access rights to perform the requested operation.
+Not granted required access on target object.
+```
+
+The CPE log shows `FNRCE0001E: E_ACCESS_DENIED` for `cp4admin`. The data is intact: the restore
+brought back the right permissions, they just name users that no longer exist.
+
+A production deployment uses the customer's own directory, outside the namespace. Its IDs do not
+change when CP4BA restarts, so this section does not apply.
+
+**The fix.** If the LDIF gives an `entryUUID`, the OpenLDAP image keeps it (it loads the LDIF with
+`slapadd`). [scripts/pin-ldap-uuids.sh](scripts/pin-ldap-uuids.sh) reads the current
+`entryUUID` of every entry from the running OpenLDAP and writes it into the Secret. Run it once,
+after the install and before the first backup. It changes nothing when the Secret already holds
+the current IDs. The Secret is in the CP4BA namespace, so every restore point holds it, and a
+restore or a disaster recovery brings back the same IDs.
+
+Tested on 2026-12-02: after the IDs were written into the Secret, the OpenLDAP pod was deleted.
+The new pod had the same `entryUUID` for `cp4admin`, `P8Administrators` and
+`CE_EnvironmentOwners`. GraphQL, as `cp4admin`, reported full rights on `/kasten-test`
+(`accessAllowed: 999423`), and its owner was resolved as `uid=cp4admin,dc=example,dc=org`. A
+complete backup and restore with the fixed IDs was not run yet (§11). IAM (Foundational Services)
+stores the LDAP users by name, not by `entryUUID`, so it does not depend on this.
+
+**Repair, when the IDs have already changed.** The old IDs are still in FileNet's permissions.
+List them, with the number of permissions that use each one:
+
+```bash
+kubectl exec -n cp4ba-starter postgres-cp4ba-1 -c postgres -- psql -U postgres -d cp4adb -At \
+  -c "select encode(nt_security_descriptor,'hex') from content.securitydesc" \
+  | xxd -r -p | strings -n 30 | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' \
+  | sort | uniq -c
+```
+
+To know which entry each old ID belonged to, use the fourth group of the ID: OpenLDAP increases
+it by one for each entry, in the order of the LDIF. The folders in `content.container` were
+created by `cp4admin` (column `creator`), so the ID that owns them is `cp4admin`'s. The offset of
+another old ID from it gives the entry in the LDIF. On the test cluster, the permissions used three
+IDs:
+
+| Old ID (fourth group) | Offset from `cp4admin` | Entry |
+|---|---|---|
+| `…-81f6-…` | 0 | `uid=cp4admin` |
+| `…-8205-…` | 15 | `cn=P8Administrators` |
+| `…-820a-…` | 20 | `cn=CE_EnvironmentOwners` |
+
+Write these old IDs into the LDIF of the Secret (an `entryUUID:` line after each `dn:` line, and
+the current IDs for the other entries). Then delete the OpenLDAP pod, and then the CPE and GraphQL
+pods: CPE keeps the users it has already looked up in a cache. Ignore the table
+`content.vwuser`: the workflow engine matches users by name and updates their IDs by itself.
 
 ---
 
@@ -576,7 +645,8 @@ If the script stops, fix the cause and resume from the step that failed:
 again. After a failed step 7, resume from step 6.
 
 Then check the result like a restore: [mini-tutorial-filenet.md §4.4](mini-tutorial-filenet.md#44-the-restore-check).
-The users and passwords are the ones of the backup, because LDAP is restored too.
+The users and passwords are the ones of the backup, because LDAP is restored too. On Starter, the
+users also keep their FileNet permissions only if their IDs were fixed before the backup (§6.4).
 
 ### 9.3 What the script does, and why
 
@@ -652,6 +722,7 @@ To remove CP4BA itself, see [install-cp4ba.md](install-cp4ba.md).
 | **Production deployments** | External databases, several replicas, other capabilities: not tested (see the warning at the top) |
 | **PVCs IBM says not to back up** | The 25.0.0 page lists some (for example `user-home-pvc`). This blueprint backs up every PVC of the Starter namespace; a production deployment may want a policy filter |
 | **Foundational Services** | Stopped, restarted and restored with the rest of the namespace. IBM documents a separate procedure for them; the DR test did not need it on the same cluster |
+| **Backup and restore with fixed LDAP IDs** | `pin-ldap-uuids.sh` and an OpenLDAP restart were tested (§6.4). A full backup, then a restore, then a document created in FileNet, was not run yet with the fixed IDs |
 
 ---
 
