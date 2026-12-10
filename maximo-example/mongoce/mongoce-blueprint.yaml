@@ -75,7 +75,7 @@ actions:
               fsGroup: 2000
             containers:
             - name: mongoce-backup
-              image: mongo:6.0
+              image: {{ .Phases.backupDiscovery.Output.image }}
               command: ["/bin/bash", "-c", "while true; do sleep 30; done"]
               securityContext:
                 allowPrivilegeEscalation: false
@@ -240,7 +240,7 @@ actions:
               fsGroup: 2000
             containers:
             - name: mongoce-backup
-              image: mongo:6.0
+              image: {{ .Phases.restoreDiscovery.Output.image }}
               command: ["/bin/bash", "-c", "while true; do sleep 30; done"]
               securityContext:
                 allowPrivilegeEscalation: false

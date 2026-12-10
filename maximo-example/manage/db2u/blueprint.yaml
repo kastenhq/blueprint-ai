@@ -84,7 +84,14 @@ actions:
           | head -1 \
           | awk '{print $NF}')
           echo "Master key label/encryption $LABEL will be copied to $BACKUP_DIR/BLUDB-source.raw"
-          su - db2inst1 -c "/opt/ibm/db2/V11.5.0.0/gskit/bin/gsk8capicmd_64 -cert -export \
+          # The GSKit command depends on the Db2 version:
+          # gsk8capicmd_64 on Db2 11.5, gsk9certutil_64 on Db2 12.1. Both take the same arguments.
+          GSK=$(ls /opt/ibm/db2/V*/gskit/bin/gsk8capicmd_64 /opt/ibm/db2/V*/gskit/bin/gsk9certutil_64 2>/dev/null | tail -1 || true)
+          if [ -z "$GSK" ]; then
+            echo "ERROR: no GSKit command (gsk8capicmd_64 or gsk9certutil_64) found under /opt/ibm/db2"; exit 1
+          fi
+          echo "GSKit command: $GSK"
+          su - db2inst1 -c "$GSK -cert -export \
             -db /mnt/blumeta0/db2/keystore/keystore.p12 \
             -stashed \
             -label $LABEL \

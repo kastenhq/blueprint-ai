@@ -7,13 +7,23 @@ IBM Maximo Application Suite (MAS) environment.
 
 ## Versions
 
-| Component | Version |
-|---|---|
-| Kubernetes | `1.31.10` (OpenShift / OCS) |
-| Kasten | `8.5.5` |
-| DB2u operator | `db2u.databases.ibm.com/v1` |
-| DB2 | `11.5.9.0-cn6` (image tag `s11.5.9.0-cn6`) |
-| IBM Maximo Application Suite | MAS 9.x |
+| Component | First test | Backup test, December 2026 |
+|---|---|---|
+| Kubernetes | `1.31.10` (OpenShift / OCS) | `1.33` (OpenShift `4.20.49`, single node on Azure, LVM Storage) |
+| Kasten | `8.5.5` | `9.0.12` |
+| DB2u operator | `db2u.databases.ibm.com/v1` | channel `v120105.0`, kind `Db2uCluster` |
+| DB2 | `11.5.9.0-cn6` (image tag `s11.5.9.0-cn6`) | `12.1.5.0` (image tag `s12.1.5.0-cn3`) |
+| IBM Maximo Application Suite | MAS 9.x | MAS `9.1.29`, Manage `9.1.27` |
+
+The December 2026 test ran the **backup only** (see [install-on-azure.md](../../install-on-azure.md)).
+The restore steps below were tested with Db2 11.5 and are not yet tested with Db2 12.1. Two
+differences found on Db2 12.1:
+
+- The GSKit command is `gsk9certutil_64`, not `gsk8capicmd_64`, with the same arguments. The
+  blueprint finds the one that exists. The restore commands below still show the Db2 11.5 path;
+  on Db2 12.1, use `ls /opt/ibm/db2/V*/gskit/bin/` to find the command.
+- Patching `dbConfig` in the `Db2uCluster` CR did not change the database. See
+  [enabling archive logging](#one-time-prerequisite--enabling-archive-logging).
 
 ---
 
@@ -87,10 +97,11 @@ kubectl patch db2ucluster mas-instance1-workspace1-manage -n db2u \
   }'
 ```
 
-> **Important:** Do NOT use `db2 update db cfg` directly — the operator will overwrite it on the
-> next reconciliation. Always change `dbConfig` values through the `Db2uCluster` CR.
+> **Important:** do not use `db2 update db cfg` **alone**: the operator applies the values of
+> the `Db2uCluster` CR when it reconciles, so a value that is only in the database can be set back.
+> Always put the value in the CR first.
 
-After the patch, verify the operator has applied it:
+After the patch, check that the operator has applied it:
 ```bash
 kubectl exec -n db2u c-mas-instance1-workspace1-manage-db2u-0 -c db2u -- \
   su - db2inst1 -c "db2 get db cfg for BLUDB | grep -i LOGARCHMETH"
@@ -100,6 +111,26 @@ Expected output:
 ```
 First log archive method                 (LOGARCHMETH1) = DISK:/mnt/backup/archivelog/
 ```
+
+With Db2u `v120105.0` (Db2 12.1.5), the operator wrote the new value in the ConfigMap
+`c-mas-instance1-workspace1-manage-db2dbconfig`, but the database still showed
+`LOGARCHMETH1 = OFF`. If you see `OFF`, apply the **same value** in the
+database:
+
+```bash
+kubectl exec -n db2u c-mas-instance1-workspace1-manage-db2u-0 -c db2u -- \
+  su - db2inst1 -c "mkdir -p /mnt/backup/archivelog && \
+    db2 update db cfg for BLUDB using LOGARCHMETH1 DISK:/mnt/backup/archivelog/"
+```
+
+The CR and the database then have the same value, so a reconciliation does not change it.
+
+**Why the MAS install does not do this for you.** The MAS CLI installs Db2 with circular logging
+(`LOGARCHMETH1: OFF` in the defaults of the `ibm.mas_devops` `db2` role, MAS CLI `v23.21.0`).
+IBM's own backup pipeline (`mas backup`) does not enable archive logging either: for an `online`
+backup it checks `LOGARCHMETH1` and stops with an error when it is `OFF`, and asks you to choose
+an `offline` backup. The Kasten blueprint runs an online backup, so it needs the same
+prerequisite.
 
 **Mandatory initial offline backup:** After enabling archive logging for the first time, DB2
 enters `BACKUP PENDING` state and refuses online operations until an offline backup is taken:
