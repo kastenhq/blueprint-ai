@@ -41,6 +41,11 @@ In this example we only support the 3 first components
 
 But we'll include the rest in the future depending of our customer requests.
 
+# Test environment
+
+To build a small Maximo environment for testing the backup and the DR (single-node OpenShift on
+Azure, LVM Storage, MAS Core and Manage with DB2u), follow [install-on-azure.md](./install-on-azure.md).
+
 # Full DR 
 
 If you need to execute a full DR follow this [documentation](./full-dr/full-dr.md) 
