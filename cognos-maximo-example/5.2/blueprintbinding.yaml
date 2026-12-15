@@ -1,0 +1,19 @@
+apiVersion: config.kio.kasten.io/v1alpha1
+kind: BlueprintBinding
+metadata:
+  name: cognos-instance-binding
+  namespace: kasten-io
+spec:
+  blueprintRef:
+    name: cognos-instance-blueprint
+    namespace: kasten-io
+  resources:
+    matchAll:
+      - type:
+          operator: In
+          values:
+            - group: ca.cpd.ibm.com
+              resource: caserviceinstances
+      - annotations:
+          key: kanister.kasten.io/blueprint
+          operator: DoesNotExist

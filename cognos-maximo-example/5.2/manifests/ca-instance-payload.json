@@ -1,0 +1,23 @@
+{
+  "addon_type": "cognos-analytics-app",
+  "display_name": "cognos-maximo",
+  "namespace": "ibm-cpd",
+  "addon_version": "28.0.0",
+  "create_arguments": {
+    "deployment_id": "",
+    "parameters": {
+      "fileStorageClass": "azurefile-csi-nfs",
+      "blockStorageClass": "managed-csi",
+      "fips": "",
+      "planSize": "fixedminimum",
+      "audit": "cognos-content-store",
+      "auditProperty": "",
+      "cs": "cognos-content-store",
+      "csProperty": ""
+    },
+    "resources": {},
+    "description": "Cognos Analytics for Maximo Manage reporting",
+    "owner_username": ""
+  },
+  "transient_fields": {}
+}
