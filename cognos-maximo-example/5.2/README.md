@@ -22,7 +22,7 @@ in [install-note.md](install-note.md).
 
 ```
    namespace ibm-cpd (CP4D instance)                         namespace db2u
- ┌───────────────────────────────────────────────┐   ┌────────────────────────────────────────┐
+ ┌────────────────────────────────────────────────┐   ┌────────────────────────────────────────┐
  │ CAServiceInstance ca<id>-cr ◀── blueprint A    │   │ Db2uCluster cognos-cs ◀── blueprint B  │
  │   artifacts       ─┐                           │   │   c-cognos-cs-db2u-0                   │
  │   ca-cpd-cm (CM) ──┼─ JDBC ────────────────────┼──▶│   BLUDB, schema DB2INST1, CM* tables   │
@@ -31,7 +31,7 @@ in [install-note.md](install-note.md).
  │   ca-cpd-smarts   ─┘                           │   │                                        │
  │   PVCs: artifacts, artifacts-config,           │   │ Db2uCluster mas-…-manage (Maximo DB)   │
  │         artifacts-config-data, cm-data (keys)  │   │   NOT in this policy (maximo-example)  │
- └───────────────────────────────────────────────┘   └────────────────────────────────────────┘
+ └────────────────────────────────────────────────┘   └────────────────────────────────────────┘
           │ backupPrehook: precheck + sync                       │ backupPrehook: db2 backup + sync
           ▼                                                      ▼
                  Kasten policy cognos-maximo: both namespaces, filtered, then EXPORT
