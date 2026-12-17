@@ -212,9 +212,14 @@ The link between a resource and a blueprint is made apart from any policy, by a
 When **any** policy backs up a resource that a binding matches, Kasten runs that blueprint's
 `backupPrehook` before the snapshots and `backupPosthook` after them. At restore time it runs
 `restorePrehook` and `restorePosthook` for the bound resources it restores (observed in the
-[validation](#validation): the restore of the `CAServiceInstance` shut Cognos down and started it). So the policy only
-has to do one thing for the blueprints to run: **include the bound resources**. That is why the
-filter lists the `CAServiceInstance` and the `Db2uCluster`, although neither has a volume.
+[validation](#validation): the restore of the `CAServiceInstance` shut Cognos down and started it). So, for the blueprints
+to run, the policy must **include the bound resources**. That is why the filter lists the
+`CAServiceInstance` and the `Db2uCluster`, although neither has a volume.
+
+The PVCs are included by their **own** filter entries. `includeResources` entries add up: Kasten
+backs up everything that matches any entry, and no entry removes what another one brought in. So the
+filter holds the bound resources (for the hooks) **and** the PVCs, Deployments, StatefulSets and
+Formation (for the data and for the restore). A filter with only the two CRs was not tested.
 
 This is the advantage of a binding over a blueprint called from a policy: the same blueprint runs
 for every policy that protects a Cognos instance or a Db2 database, and adding a new workload type
