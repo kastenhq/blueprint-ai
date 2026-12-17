@@ -196,6 +196,73 @@ If you already protect Maximo with it, there is nothing to do.
 The policy uses a profile named `rustfs` (an in-cluster RustFS S3 endpoint in the test). Change it
 to yours in [policy.yaml](policy.yaml), twice.
 
+## The policy: why it is filtered, and where the blueprints come in
+
+### The policy does not name a blueprint, by design
+
+A Kasten policy says **which namespaces and resources** to back up. It never names a blueprint.
+The link between a resource and a blueprint is made apart from any policy, by a
+**BlueprintBinding** (or by the annotation `kanister.kasten.io/blueprint` on the resource):
+
+| Binding | Matches | Blueprint |
+|---|---|---|
+| `cognos-instance-binding` ([blueprintbinding.yaml](blueprintbinding.yaml)) | every `CAServiceInstance` (`ca.cpd.ibm.com/caserviceinstances`) | `cognos-instance-blueprint` |
+| `db2u-maximo-blueprintbinding` ([maximo-example](../../maximo-example/manage/db2u/blueprintbinding.yaml)) | every `Db2uCluster` | `db2u-maximo-blueprint` |
+
+When **any** policy backs up a resource that a binding matches, Kasten runs that blueprint's
+`backupPrehook` before the snapshots and `backupPosthook` after them. At restore time it runs
+`restorePrehook` and `restorePosthook` for the bound resources it restores (observed in the
+[validation](#validation): the restore of the `CAServiceInstance` shut Cognos down and started it). So the policy only
+has to do one thing for the blueprints to run: **include the bound resources**. That is why the
+filter lists the `CAServiceInstance` and the `Db2uCluster`, although neither has a volume.
+
+This is the advantage of a binding over a blueprint called from a policy: the same blueprint runs
+for every policy that protects a Cognos instance or a Db2 database, and adding a new workload type
+never means editing an existing policy or blueprint.
+
+To check on your cluster which blueprint is bound, and that it ran:
+
+```bash
+kubectl get blueprintbinding -n kasten-io
+kubectl logs -n kasten-io -l run=kanister-svc --tail=500 | grep -E 'fingerprint|backupPrehook done|DB20000I'
+```
+
+In the [validation](#validation), the hook output (script fingerprint, the `sync` lines, the Db2
+backup image on the backup PVC) is the evidence that both blueprints ran from this policy.
+
+> ⚠️ **Keep the bound resources in the filter if you change it.** A resource that is not in the
+> backup has no hook to run: no `sync` for Cognos, no fresh `db2 backup` image for Db2. In
+> [datastage-example](../../datastage-example/4.8/README.md#three-things-about-kasten-filters-that-will-cost-you-a-backup),
+> a bound workload left out of the filter was worse: Kasten took **no snapshot** of the PVC it
+> attributed to that workload. Not tested with this example.
+
+### Why the policy selects a few resources and not the whole namespaces
+
+The two namespaces are shared with other workloads:
+
+| Namespace | What else is in it | What a namespace-wide backup would mean |
+|---|---|---|
+| `ibm-cpd` | the whole CP4D control plane (Zen, its Postgres, CouchDB, OpenSearch, the other CP4D services and their volumes) | a CP4D platform backup, with IBM's own ordering rules. That is [cp4d-example](../../cp4d-example/)'s job. A restore of the namespace would roll back the whole platform to restore one Cognos instance |
+| `db2u` | the **Manage database** of Maximo | Manage is backed up a second time (it already has its own policy in [maximo-example](../../maximo-example/manage/db2u/)), and a restore of the namespace rolls back Maximo to restore Cognos reports |
+
+So the policy takes only what this example protects, the Cognos instance and its content store,
+and both can be restored without touching CP4D or Maximo. Every entry selects by a label or a name
+that the IBM operators set, not by a list written by hand:
+
+| Filter entry | Selects |
+|---|---|
+| `caserviceinstances` | the Cognos instance CR, **the resource the Cognos blueprint is bound to** |
+| Deployments and PVCs with `icpdsupport/serviceInstanceId=<id>` | the 5 Deployments and 4 PVCs of that instance. `backupPrehook` flushes the PVCs it finds with **the same label**, so what is flushed and what is snapshotted cannot differ |
+| `db2uclusters` named `cognos-cs` | the content store CR, **the resource the Db2u blueprint is bound to** |
+| `formations` named `cognos-cs`, StatefulSets and PVCs with `formation_id=cognos-cs` | the Db2u objects and the 5 PVCs of the content store, including the backup PVC that holds the `db2 backup` image |
+
+**If you already back up the whole namespaces** (a CP4D platform policy on `ibm-cpd`, a Maximo
+policy on `db2u`), you may not need this policy at all. The bindings do not depend on the policy:
+those policies include the `CAServiceInstance` and the `Db2uCluster` `cognos-cs`, so the same two
+blueprints run. What you lose is the separate restore point. To restore Cognos you then filter the
+restore instead of the backup, as in [Restore](#restore). Keep the content store and the instance
+in policies that run at the same time: `cm-data-pvc` must match the content store.
+
 ## Deploy
 
 ```bash

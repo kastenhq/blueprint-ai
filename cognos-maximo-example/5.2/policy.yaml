@@ -12,9 +12,10 @@
 #   formation_id=cognos-cs             every PVC and StatefulSet of the content store Db2
 # backupPrehook of the Cognos blueprint flushes the PVCs it finds with the SAME label.
 #
-# The bound resources (CAServiceInstance, Db2uCluster) and the workloads under them must be in the
-# backup: if the bound resource is filtered out, its hooks do not run and the backup still reports
-# Complete.
+# This policy names no blueprint: the BlueprintBindings attach the blueprints to the
+# CAServiceInstance and to the Db2uCluster, for any policy that backs them up. So the bound
+# resources must be in the filter, or their hooks do not run. See README.md, "The policy: why it is
+# filtered, and where the blueprints come in".
 #
 # The export is not optional on Azure Files: a local snapshot of an azurefile-csi-nfs PVC is deleted
 # with the PVC's file share (see README.md, "Azure Files").
