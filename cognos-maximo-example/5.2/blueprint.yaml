@@ -1,0 +1,79 @@
+apiVersion: cr.kanister.io/v1alpha1
+kind: Blueprint
+metadata:
+  name: cognos-instance-blueprint
+  namespace: kasten-io
+# Bound to the CAServiceInstance (blueprintbinding.yaml). Every Deployment of a Cognos instance is
+# owned by it, so one hook covers all the volumes of the instance.
+#
+# The content store database is NOT handled here: it is a Db2uCluster, protected by the Db2u
+# blueprint of maximo-example (online db2 backup to its backup PVC).
+#
+# The logic is in scripts/, shipped as the ConfigMap cognos-instance-scripts in kasten-io:
+#   kubectl create configmap cognos-instance-scripts -n kasten-io --from-file=scripts/ \
+#     --dry-run=client -o yaml | kubectl apply -f -
+actions:
+  # IBM's precheck (caStatus Completed), every Deployment ready, then sync in every pod that
+  # writes to a volume of the instance. IBM's own backup hooks for Cognos are empty: no quiesce.
+  backupPrehook:
+    phases:
+      - func: KubeTask
+        name: precheckAndSync
+        args:
+          namespace: kasten-io
+          image: ghcr.io/kastenhq/blueprint-ai/kasten-tools:9.0.12
+          podOverride:
+            volumes:
+              - name: scripts
+                configMap: {name: cognos-instance-scripts, defaultMode: 0755}
+            containers:
+              - name: container
+                volumeMounts:
+                  - {name: scripts, mountPath: /scripts}
+          command:
+            - bash
+            - -c
+            - /scripts/backup-prehook.sh "{{ .Object.metadata.namespace }}" "{{ .Object.metadata.name }}"
+
+  # Stop Cognos (spec.shutdown) before Kasten replaces its volumes. Kasten 9.0.10+ calls it only
+  # when the CAServiceInstance exists in the target namespace.
+  restorePrehook:
+    phases:
+      - func: KubeTask
+        name: shutdownCognos
+        args:
+          namespace: kasten-io
+          image: ghcr.io/kastenhq/blueprint-ai/kasten-tools:9.0.12
+          podOverride:
+            volumes:
+              - name: scripts
+                configMap: {name: cognos-instance-scripts, defaultMode: 0755}
+            containers:
+              - name: container
+                volumeMounts:
+                  - {name: scripts, mountPath: /scripts}
+          command:
+            - bash
+            - -c
+            - /scripts/restore-prehook.sh "{{ .Object.metadata.namespace }}" "{{ .Object.metadata.name }}"
+
+  # Start Cognos and wait until caStatus is Completed and every Deployment is ready.
+  restorePosthook:
+    phases:
+      - func: KubeTask
+        name: startCognos
+        args:
+          namespace: kasten-io
+          image: ghcr.io/kastenhq/blueprint-ai/kasten-tools:9.0.12
+          podOverride:
+            volumes:
+              - name: scripts
+                configMap: {name: cognos-instance-scripts, defaultMode: 0755}
+            containers:
+              - name: container
+                volumeMounts:
+                  - {name: scripts, mountPath: /scripts}
+          command:
+            - bash
+            - -c
+            - /scripts/restore-posthook.sh "{{ .Object.metadata.namespace }}" "{{ .Object.metadata.name }}"

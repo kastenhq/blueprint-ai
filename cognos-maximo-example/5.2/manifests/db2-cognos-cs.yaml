@@ -1,0 +1,44 @@
+apiVersion: db2u.databases.ibm.com/v1
+kind: Db2uCluster
+metadata:
+  name: cognos-cs
+  namespace: db2u
+spec:
+  account:
+    imagePullSecrets: [ibm-registry]
+    privileged: true
+  environment:
+    dbType: db2oltp
+    database:
+      name: BLUDB
+    instance:
+      registry:
+        DB2_4K_DEVICE_SUPPORT: "ON"
+    ldap:
+      enabled: false
+  license:
+    accept: true
+  podConfig:
+    db2u:
+      resource:
+        db2u:
+          requests: {cpu: "1", memory: 4Gi}
+          limits: {cpu: "2", memory: 6Gi}
+  size: 1
+  version: s12.1.4.0
+  storage:
+  - name: meta
+    type: create
+    spec: {accessModes: [ReadWriteMany], storageClassName: azurefile-csi-nfs, resources: {requests: {storage: 10Gi}}}
+  - name: data
+    type: template
+    spec: {accessModes: [ReadWriteOnce], storageClassName: managed-csi, resources: {requests: {storage: 20Gi}}}
+  - name: backup
+    type: create
+    spec: {accessModes: [ReadWriteMany], storageClassName: azurefile-csi-nfs, resources: {requests: {storage: 20Gi}}}
+  - name: activelogs
+    type: template
+    spec: {accessModes: [ReadWriteOnce], storageClassName: managed-csi, resources: {requests: {storage: 10Gi}}}
+  - name: tempts
+    type: template
+    spec: {accessModes: [ReadWriteOnce], storageClassName: managed-csi, resources: {requests: {storage: 10Gi}}}

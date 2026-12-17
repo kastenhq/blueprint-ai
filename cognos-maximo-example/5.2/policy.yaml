@@ -1,0 +1,79 @@
+# Kasten policy for one Cognos Analytics instance and its content store.
+#
+# It selects two namespaces that are shared with other workloads, so both are filtered:
+#   - ibm-cpd: the whole CP4D control plane (Postgres, CouchDB, OpenSearch, ...). Backing all of it
+#     up is platform DR, not this example. Only the Cognos instance is taken.
+#   - db2u: also holds the Manage database. Only the content store Db2 (cognos-cs) is taken.
+#     If a Maximo policy already protects the whole db2u namespace, the content store is in it
+#     already (the Db2u BlueprintBinding matches every Db2uCluster): then remove the db2u part here.
+#
+# Every entry selects by a label that the IBM operators set, never by a hand-written list:
+#   icpdsupport/serviceInstanceId=<id>  every PVC, Deployment and pod of the Cognos instance
+#   formation_id=cognos-cs             every PVC and StatefulSet of the content store Db2
+# backupPrehook of the Cognos blueprint flushes the PVCs it finds with the SAME label.
+#
+# This policy names no blueprint: the BlueprintBindings attach the blueprints to the
+# CAServiceInstance and to the Db2uCluster, for any policy that backs them up. So the bound
+# resources must be in the filter, or their hooks do not run. See README.md, "The policy: why it is
+# filtered, and where the blueprints come in".
+#
+# The export is not optional on Azure Files: a local snapshot of an azurefile-csi-nfs PVC is deleted
+# with the PVC's file share (see README.md, "Azure Files").
+#
+# Replace 1797320517403746 with the zen_service_instance_id of your instance:
+#   kubectl get caserviceinstance -n ibm-cpd -o jsonpath='{.items[*].spec.zen_service_instance_id}'
+apiVersion: config.kio.kasten.io/v1alpha1
+kind: Policy
+metadata:
+  name: cognos-maximo
+  namespace: kasten-io
+spec:
+  comment: Cognos Analytics instance (ibm-cpd) and its content store Db2 (db2u)
+  frequency: "@onDemand"
+  actions:
+    - action: backup
+      backupParameters:
+        profile:
+          name: rustfs
+          namespace: kasten-io
+        filters:
+          includeResources:
+            # --- Cognos instance, namespace ibm-cpd ---
+            - group: ca.cpd.ibm.com
+              resource: caserviceinstances
+            - group: apps
+              resource: deployments
+              matchLabels:
+                icpdsupport/serviceInstanceId: "1797320517403746"
+            - resource: persistentvolumeclaims
+              matchLabels:
+                icpdsupport/serviceInstanceId: "1797320517403746"
+            # --- content store Db2, namespace db2u ---
+            - group: db2u.databases.ibm.com
+              resource: db2uclusters
+              name: cognos-cs
+            - group: db2u.databases.ibm.com
+              resource: formations
+              name: cognos-cs
+            - group: apps
+              resource: statefulsets
+              matchLabels:
+                formation_id: cognos-cs
+            - resource: persistentvolumeclaims
+              matchLabels:
+                formation_id: cognos-cs
+    - action: export
+      exportParameters:
+        frequency: "@onDemand"
+        profile:
+          name: rustfs
+          namespace: kasten-io
+        exportData:
+          enabled: true
+  selector:
+    matchExpressions:
+      - key: k10.kasten.io/appNamespace
+        operator: In
+        values:
+          - ibm-cpd
+          - db2u
