@@ -321,7 +321,7 @@ and the [phase lifecycle](https://docs.kasten.io/latest/kanister/reference/phase
     [phase lifecycle](https://docs.kasten.io/latest/kanister/reference/phase-lifecycle#per-resource-restore-processing)).
     If you add the action later, restore points taken before that skip it.
 
-  Checked in the Kasten `9.0.12` code, not tested on a cluster.
+  Expected behaviour on Kasten `9.0.12`, not tested on a cluster.
 - **Kasten restores the resource specs after the hook.** A replica count or a `paused: true` set by
   the hook is overwritten when Kasten restores that resource from the restore point. Something the
   hook changes on a resource that is **not** in the restore point (for example, an operator in
