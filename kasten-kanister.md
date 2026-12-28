@@ -310,13 +310,18 @@ and the [phase lifecycle](https://docs.kasten.io/latest/kanister/reference/phase
   hook fails, the operator stays paused.
 - **Make it idempotent.** Kasten retries it, and a retried restore runs it again
   (`kubectl delete --ignore-not-found`, `kubectl patch` to a fixed value, and so on).
-- **Kasten reads `restorePrehook` from the live blueprint**, not from the blueprint saved in the
-  restore point. A restore point taken before you added the action still gets it.
-  `restorePosthook` is different: the
-  [phase lifecycle](https://docs.kasten.io/latest/kanister/reference/phase-lifecycle#per-resource-restore-processing)
-  says it runs *"if the blueprint saved in the restore point defines this action"*. A fix to
-  `restorePosthook` therefore only applies to restore points taken after you changed the blueprint
-  (not tested).
+- **Kasten runs the live blueprint, for both restore hooks.** It uses the blueprint saved in the
+  restore point only to recreate the `Blueprint` object when it no longer exists on the cluster. A
+  fix to `restorePrehook` or `restorePosthook` therefore also applies to older restore points.
+  What differs is how Kasten decides **whether** the action exists:
+  - `restorePrehook`: it looks in the live blueprint. A restore point taken before you added the
+    action still gets it.
+  - `restorePosthook`: it looks in the saved copy (*"if the blueprint saved in the restore point
+    defines this action"*, see the
+    [phase lifecycle](https://docs.kasten.io/latest/kanister/reference/phase-lifecycle#per-resource-restore-processing)).
+    If you add the action later, restore points taken before that skip it.
+
+  Expected behaviour on Kasten `9.0.12`, not tested on a cluster.
 - **Kasten restores the resource specs after the hook.** A replica count or a `paused: true` set by
   the hook is overwritten when Kasten restores that resource from the restore point. Something the
   hook changes on a resource that is **not** in the restore point (for example, an operator in
